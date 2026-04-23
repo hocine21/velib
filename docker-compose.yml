@@ -1,0 +1,117 @@
+services:
+
+  # ─────────────────────────────────────────
+  # MinIO — object storage (S3-compatible)
+  # ─────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ─────────────────────────────────────────
+  # MongoDB
+  # ─────────────────────────────────────────
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    # environment:
+      # MONGO_INITDB_ROOT_USERNAME: mongoadmin
+      # MONGO_INITDB_ROOT_PASSWORD: mongoadmin123
+      # MONGO_INITDB_DATABASE: velib
+    volumes:
+      # - mongo_data:/data/db
+      - ./mongo-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--username", "mongoadmin", "--password", "mongoadmin123", "--authenticationDatabase", "admin", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # ─────────────────────────────────────────
+  # Spark Master
+  # ─────────────────────────────────────────
+  spark-master:
+    build: ./spark
+    image: velib-spark:3.5.0
+    container_name: spark-master
+    restart: unless-stopped
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: "7077"
+      SPARK_MASTER_WEBUI_PORT: "8090"
+    ports:
+      - "8090:8090"   # Spark Web UI (8080 déjà occupé)
+      - "7077:7077"   # Spark master port
+    volumes:
+      - ./spark/jobs:/opt/spark-jobs
+      - ./app:/opt/spark-data
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # Spark Worker
+  # ─────────────────────────────────────────
+  spark-worker:
+    build: ./spark
+    image: velib-spark:3.5.0
+    container_name: spark-worker
+    restart: unless-stopped
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+      - spark-master
+    environment:
+      SPARK_WORKER_MEMORY: 2g
+      SPARK_WORKER_CORES: "2"
+      SPARK_WORKER_WEBUI_PORT: "8091"
+    ports:
+      - "8091:8091"
+    volumes:
+      - ./spark/jobs:/opt/spark-jobs
+      - ./app:/opt/spark-data
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+
+  # ─────────────────────────────────────────
+  # Django Dashboard
+  # ─────────────────────────────────────────
+  dashboard:
+    build: ./dashboard
+    container_name: velib-dashboard
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      MONGO_URI: mongodb://mongodb:27017/
+      MONGO_DB: velib
+    depends_on:
+      - mongodb
+
+volumes:
+  minio_data:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:

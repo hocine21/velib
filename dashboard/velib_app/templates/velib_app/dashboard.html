@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="fr" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vélib' — Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <style>
+    body { background: #0d1117; color: #e6edf3; font-family: 'Segoe UI', sans-serif; }
+    .navbar-brand { font-weight: 700; font-size: 1.3rem; letter-spacing: .5px; }
+    .kpi-card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 1.4rem 1.6rem; }
+    .kpi-value { font-size: 2.2rem; font-weight: 700; }
+    .kpi-label { font-size: .82rem; color: #8b949e; text-transform: uppercase; letter-spacing: .5px; }
+    .chart-card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 1.2rem; }
+    .chart-card .card-title { font-size: .9rem; font-weight: 600; color: #8b949e; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 1rem; }
+    .table { --bs-table-bg: transparent; --bs-table-border-color: #30363d; font-size: .88rem; }
+    .table th { color: #8b949e; font-weight: 500; }
+    .badge-oos { background: #da3633; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot-ok { background: #3fb950; }
+    .dot-err { background: #da3633; }
+    .refresh-badge { font-size: .72rem; color: #8b949e; }
+    canvas { max-height: 340px; }
+  </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark" style="background:#161b22;border-bottom:1px solid #30363d;">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand">
+      <i class="bi bi-bicycle me-2 text-success"></i>Vélib' Dashboard
+    </span>
+    <div class="d-flex align-items-center gap-3">
+      <span class="refresh-badge"><i class="bi bi-arrow-clockwise me-1"></i>Auto-refresh 30s</span>
+      <span id="mongo-status" class="badge bg-secondary">Connexion...</span>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+
+  <!-- KPI Row -->
+  <div class="row g-3 mb-4" id="kpi-row">
+    <div class="col-6 col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label"><i class="bi bi-pin-map me-1"></i>Stations totales</div>
+        <div class="kpi-value text-success" id="kpi-total">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label"><i class="bi bi-exclamation-triangle me-1"></i>Hors service</div>
+        <div class="kpi-value text-danger" id="kpi-oos">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label"><i class="bi bi-bar-chart me-1"></i>Capacité moyenne</div>
+        <div class="kpi-value text-info" id="kpi-avg">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label"><i class="bi bi-arrows-expand me-1"></i>Capacité max</div>
+        <div class="kpi-value text-warning" id="kpi-max">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts Row 1 -->
+  <div class="row g-3 mb-4">
+    <!-- Top Stations -->
+    <div class="col-lg-8">
+      <div class="chart-card h-100">
+        <div class="card-title"><i class="bi bi-trophy me-1"></i>Top 20 stations — Vélos disponibles</div>
+        <canvas id="chartTopStations"></canvas>
+      </div>
+    </div>
+    <!-- Bike Types -->
+    <div class="col-lg-4">
+      <div class="chart-card h-100">
+        <div class="card-title"><i class="bi bi-pie-chart me-1"></i>Types de vélos (total)</div>
+        <canvas id="chartBikeTypes" style="max-height:280px;"></canvas>
+        <div id="bikeTypesLegend" class="mt-3 text-center small"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts Row 2 -->
+  <div class="row g-3 mb-4">
+    <!-- Fill Rate by Commune -->
+    <div class="col-lg-7">
+      <div class="chart-card h-100">
+        <div class="card-title"><i class="bi bi-map me-1"></i>Taux de remplissage par commune (%)</div>
+        <canvas id="chartFillRate"></canvas>
+      </div>
+    </div>
+    <!-- Mechanical vs E-bike stacked -->
+    <div class="col-lg-5">
+      <div class="chart-card h-100">
+        <div class="card-title"><i class="bi bi-lightning me-1"></i>Mécanique vs Électrique par commune</div>
+        <canvas id="chartBikeStack"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tables Row -->
+  <div class="row g-3">
+    <!-- Out of Service -->
+    <div class="col-lg-5">
+      <div class="chart-card h-100">
+        <div class="card-title"><i class="bi bi-tools me-1"></i>Stations hors service</div>
+        <div style="overflow-y:auto;max-height:320px;">
+          <table class="table table-sm table-hover">
+            <thead>
+              <tr><th>Station</th><th>Commune</th><th>État</th></tr>
+            </thead>
+            <tbody id="oos-tbody">
+              <tr><td colspan="3" class="text-center text-secondary">Chargement…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <!-- Streaming Real-time -->
+    <div class="col-lg-7">
+      <div class="chart-card h-100">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <div class="card-title mb-0"><i class="bi bi-activity me-1"></i>Temps réel — Top stations actives</div>
+          <span class="refresh-badge" id="stream-ts"></span>
+        </div>
+        <div style="overflow-y:auto;max-height:320px;">
+          <table class="table table-sm table-hover">
+            <thead>
+              <tr><th>Station</th><th>Vélos dispo</th><th>Capacité</th><th>Taux</th><th>Mise à jour</th></tr>
+            </thead>
+            <tbody id="stream-tbody">
+              <tr><td colspan="5" class="text-center text-secondary">En attente des données streaming…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+const COLORS = {
+  green:  '#3fb950',
+  blue:   '#58a6ff',
+  orange: '#d29922',
+  red:    '#da3633',
+  purple: '#bc8cff',
+  teal:   '#39d353',
+  gray:   '#8b949e',
+};
+
+Chart.defaults.color = '#8b949e';
+Chart.defaults.borderColor = '#30363d';
+Chart.defaults.font.family = "'Segoe UI', sans-serif";
+
+let charts = {};
+
+function mkChart(id, config) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), config);
+}
+
+// ── KPI ──────────────────────────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const r = await fetch('/api/stats/');
+    const d = await r.json();
+    document.getElementById('kpi-total').textContent = d.total_stations ?? '—';
+    document.getElementById('kpi-oos').textContent   = d.out_of_service ?? '—';
+    document.getElementById('kpi-avg').textContent   = d.avg_capacity ?? '—';
+    document.getElementById('kpi-max').textContent   = d.max_capacity ?? '—';
+    document.getElementById('mongo-status').textContent = 'MongoDB OK';
+    document.getElementById('mongo-status').className = 'badge bg-success';
+  } catch {
+    document.getElementById('mongo-status').textContent = 'Erreur MongoDB';
+    document.getElementById('mongo-status').className = 'badge bg-danger';
+  }
+}
+
+// ── Top Stations ──────────────────────────────────────────────────────────────
+async function loadTopStations() {
+  try {
+    const r = await fetch('/api/top-stations/');
+    const d = await r.json();
+    mkChart('chartTopStations', {
+      type: 'bar',
+      data: {
+        labels: d.labels,
+        datasets: [{
+          label: 'Vélos disponibles',
+          data: d.values,
+          backgroundColor: COLORS.green + 'cc',
+          borderColor: COLORS.green,
+          borderWidth: 1,
+          borderRadius: 4,
+        }]
+      },
+      options: {
+        responsive: true,
+        indexAxis: 'y',
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+          y: { grid: { display: false }, ticks: { color: '#c9d1d9', font: { size: 11 } } }
+        }
+      }
+    });
+  } catch(e) { console.error('top-stations', e); }
+}
+
+// ── Bike Types Doughnut ───────────────────────────────────────────────────────
+async function loadBikeTypes() {
+  try {
+    const r = await fetch('/api/bike-types/');
+    const d = await r.json();
+    const totalMech  = d.mechanical.reduce((a,b) => a+b, 0);
+    const totalEbike = d.ebike.reduce((a,b) => a+b, 0);
+    mkChart('chartBikeTypes', {
+      type: 'doughnut',
+      data: {
+        labels: ['Mécanique', 'Électrique'],
+        datasets: [{
+          data: [totalMech, totalEbike],
+          backgroundColor: [COLORS.blue + 'cc', COLORS.orange + 'cc'],
+          borderColor: [COLORS.blue, COLORS.orange],
+          borderWidth: 2,
+        }]
+      },
+      options: {
+        responsive: true,
+        cutout: '65%',
+        plugins: {
+          legend: { position: 'bottom', labels: { color: '#c9d1d9', padding: 14 } }
+        }
+      }
+    });
+    document.getElementById('bikeTypesLegend').innerHTML =
+      `<span class="text-info fw-bold">${totalMech.toLocaleString()}</span> mécaniques &nbsp;·&nbsp; <span class="text-warning fw-bold">${totalEbike.toLocaleString()}</span> électriques`;
+  } catch(e) { console.error('bike-types', e); }
+}
+
+// ── Fill Rate ─────────────────────────────────────────────────────────────────
+async function loadFillRate() {
+  try {
+    const r = await fetch('/api/capacity-commune/');
+    const d = await r.json();
+    mkChart('chartFillRate', {
+      type: 'bar',
+      data: {
+        labels: d.labels,
+        datasets: [{
+          label: 'Taux de remplissage (%)',
+          data: d.fill_rate,
+          backgroundColor: d.fill_rate.map(v =>
+            v > 80 ? COLORS.red + 'cc' :
+            v > 50 ? COLORS.orange + 'cc' : COLORS.green + 'cc'),
+          borderRadius: 4,
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false },
+          tooltip: {
+            callbacks: {
+              afterLabel: (ctx) => {
+                const i = ctx.dataIndex;
+                return `Vélos: ${d.total_bikes[i]} / ${d.total_capacity[i]}`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#8b949e', font: { size: 10 }, maxRotation: 45 } },
+          y: { max: 100, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => v + '%' } }
+        }
+      }
+    });
+  } catch(e) { console.error('fill-rate', e); }
+}
+
+// ── Bike Stack ────────────────────────────────────────────────────────────────
+async function loadBikeStack() {
+  try {
+    const r = await fetch('/api/bike-types/');
+    const d = await r.json();
+    mkChart('chartBikeStack', {
+      type: 'bar',
+      data: {
+        labels: d.labels,
+        datasets: [
+          { label: 'Mécanique', data: d.mechanical, backgroundColor: COLORS.blue + 'cc', stack: 'stack0', borderRadius: 2 },
+          { label: 'Électrique', data: d.ebike,     backgroundColor: COLORS.orange + 'cc', stack: 'stack0', borderRadius: 2 },
+        ]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { labels: { color: '#c9d1d9' } } },
+        scales: {
+          x: { stacked: true, grid: { display: false }, ticks: { color: '#8b949e', font: { size: 10 }, maxRotation: 45 } },
+          y: { stacked: true, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }
+        }
+      }
+    });
+  } catch(e) { console.error('bike-stack', e); }
+}
+
+// ── Out of Service Table ──────────────────────────────────────────────────────
+async function loadOOS() {
+  try {
+    const r = await fetch('/api/out-of-service/');
+    const d = await r.json();
+    const tbody = document.getElementById('oos-tbody');
+    if (!d.stations || d.stations.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" class="text-center text-success">Toutes les stations sont opérationnelles ✓</td></tr>';
+      return;
+    }
+    tbody.innerHTML = d.stations.map(s => `
+      <tr>
+        <td>${s.name || '—'}</td>
+        <td>${s.nom_arrondissement_communes || '—'}</td>
+        <td><span class="badge badge-oos">${s.is_installed || 'NON'}</span></td>
+      </tr>`).join('');
+  } catch(e) { console.error('oos', e); }
+}
+
+// ── Streaming Table ───────────────────────────────────────────────────────────
+async function loadStreaming() {
+  try {
+    const r = await fetch('/api/streaming/');
+    const d = await r.json();
+    const tbody = document.getElementById('stream-tbody');
+    document.getElementById('stream-ts').textContent = 'Dernière maj: ' + new Date().toLocaleTimeString('fr-FR');
+
+    if (!d.stations || d.stations.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center text-secondary">Aucune donnée streaming disponible (pipeline en attente…)</td></tr>';
+      return;
+    }
+    tbody.innerHTML = d.stations.map(s => {
+      const cap = s.capacity || 1;
+      const avail = s.numbikesavailable || 0;
+      const pct = Math.round((avail / cap) * 100);
+      const color = pct > 60 ? 'success' : pct > 30 ? 'warning' : 'danger';
+      const ts = s.timestamp ? new Date(s.timestamp).toLocaleTimeString('fr-FR') : '—';
+      return `<tr>
+        <td>${s.name || '—'}</td>
+        <td><strong class="text-${color}">${avail}</strong></td>
+        <td>${cap}</td>
+        <td>
+          <div class="progress" style="height:6px;width:70px;background:#21262d;">
+            <div class="progress-bar bg-${color}" style="width:${pct}%"></div>
+          </div>
+        </td>
+        <td class="text-secondary">${ts}</td>
+      </tr>`;
+    }).join('');
+  } catch(e) { console.error('streaming', e); }
+}
+
+// ── Init & auto-refresh ───────────────────────────────────────────────────────
+async function loadAll() {
+  await Promise.all([
+    loadStats(),
+    loadTopStations(),
+    loadBikeTypes(),
+    loadFillRate(),
+    loadBikeStack(),
+    loadOOS(),
+    loadStreaming(),
+  ]);
+}
+
+loadAll();
+setInterval(loadAll, 30_000);
+</script>
+</body>
+</html>
